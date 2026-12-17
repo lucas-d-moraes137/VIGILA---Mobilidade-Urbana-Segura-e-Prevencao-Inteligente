@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vigila — painel de teste</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f151c;--panel:#16202a;--line:#263543;--tx:#e6edf3;--mut:#8fa1b3;--lamp:#f2b84b;--ok:#4cc38a;--bad:#e5484d;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;grid-template-columns:400px 1fr;font:15px/1.45 Figtree,system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+aside{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
+header{padding:16px 18px 10px;display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:22px;letter-spacing:.2px}
+header label{font-size:13px;color:var(--mut);display:flex;gap:8px;align-items:center}
+nav{display:flex;flex-wrap:wrap;gap:4px;padding:0 14px 10px;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;color:var(--mut);padding:7px 10px;border-radius:6px;font:inherit;cursor:pointer}
+nav button.on{color:var(--bg);background:var(--lamp);font-weight:600}
+main{overflow:auto;padding:16px 18px 24px}
+section[hidden]{display:none}
+h2{font-size:16px;margin:0 0 4px}
+p.hint{margin:0 0 14px;color:var(--mut);font-size:13.5px}
+form{display:grid;gap:10px}
+label.f{display:grid;gap:4px;font-size:13px;color:var(--mut)}
+input,select{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:9px 10px;font:inherit}
+input[type=checkbox]{width:auto}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--tx);font-size:14px}
+button.p{background:var(--lamp);color:#1b1405;border:0;border-radius:6px;padding:10px 14px;font:600 14px Figtree;cursor:pointer}
+button.s{background:none;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:9px 12px;font:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+.pos{font-size:13px;color:var(--lamp)}
+ul{list-style:none;margin:16px 0 0;padding:0;border-top:1px solid var(--line)}
+li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+li small{display:block;color:var(--mut)} li.empty{color:var(--mut);display:block}
+li button{background:none;border:0;color:var(--bad);cursor:pointer;font:inherit;font-size:13px}
+.card{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:12px}
+.card b{color:var(--lamp)}
+#panico{width:100%;height:84px;border-radius:10px;border:2px solid var(--bad);background:#2a1618;color:#ffd7d8;font:700 17px Figtree;cursor:pointer;user-select:none;touch-action:none;background-size:0% 100%;background-image:linear-gradient(var(--bad),var(--bad));background-repeat:no-repeat}
+#panico.hold{background-size:100% 100%;transition:background-size 1.2s linear}
+#toast{position:fixed;bottom:20px;left:50%;transform:translate(-50%,20px);background:var(--ok);color:#06210f;padding:10px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:.2s;z-index:1000;font-weight:600}
+#toast.err{background:var(--bad);color:#fff} #toast.show{opacity:1;transform:translate(-50%,0)}
+#map{height:100%;background:#0b1015}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--tx)}
+.leaflet-popup-content button{margin-top:6px}
+@media(max-width:820px){body{grid-template-columns:1fr;grid-template-rows:45vh 1fr;height:auto;min-height:100vh}#map{grid-row:1}aside{grid-row:2}}
+</style></head>
+<body>
+<aside>
+  <header><h1>Vigila</h1><label>Horário simulado <input type="time" id="hora"></label></header>
+  <nav>
+    <button data-t="rota" class="on">Rota</button><button data-t="reportar">Reportar</button>
+    <button data-t="segmentos">Vias</button><button data-t="risco">Risco</button>
+    <button data-t="apoio">Abrigos</button><button data-t="emergencia">Emergência</button>
+  </nav>
+  <main>
+    <section data-t="rota">
+      <h2>Rota segura</h2><p class="hint">Clique no mapa para marcar a origem e depois o destino.</p>
+      <button class="p" id="btnRota">Calcular rotas</button><div id="rotaOut"></div>
+    </section>
+
+    <section data-t="reportar" hidden>
+      <h2>Reportar ocorrência</h2><p class="hint">Clique no mapa onde aconteceu. O reporte expira sozinho.</p>
+      <form id="fRep">
+        <label class="f">Tipo<select name="tipo">
+          <option value="poste_apagado">Poste apagado (48 h)</option><option value="rua_deserta">Rua deserta (12 h)</option>
+          <option value="movimentacao_suspeita">Movimentação suspeita (6 h)</option><option value="assalto_ocorrido">Assalto ocorrido (24 h)</option></select></label>
+        <div class="pos" id="repPos">Local não marcado</div><button class="p">Enviar reporte</button>
+      </form>
+    </section>
+
+    <section data-t="segmentos" hidden>
+      <h2>Cadastrar via</h2><p class="hint">Clique no mapa para desenhar o trecho, ponto a ponto.</p>
+      <form id="fSeg">
+        <label class="f">Nome da via<input name="nome_via" required></label>
+        <label class="f">Bairro<select name="bairro"><option>Bairro do Recife</option><option>Santo Amaro</option><option>São José</option></select></label>
+        <label class="chk"><input type="checkbox" name="tem_iluminacao" checked> Tem iluminação pública</label>
+        <div class="pos" id="segPts">0 pontos</div>
+        <div style="display:flex;gap:8px"><button class="p">Salvar via</button><button type="button" class="s" id="segClr">Limpar traço</button></div>
+      </form><ul id="listSeg"></ul>
+    </section>
+
+    <section data-t="risco" hidden>
+      <h2>Score de risco por horário</h2><p class="hint">Salvar de novo a mesma via e faixa atualiza o valor.</p>
+      <form id="fRisco">
+        <label class="f">Via<select name="segmento_id" id="selSeg" required></select></label>
+        <label class="f">Faixa horária<select name="faixa_horaria"><option value="manha">Manhã (05:30–12:00)</option><option value="tarde">Tarde (12:00–17:30)</option><option value="noite">Noite (17:30–00:00)</option><option value="madrugada">Madrugada (00:00–05:30)</option></select></label>
+        <label class="f">Score: <output id="scOut">50</output><input type="range" name="score_risco" min="0" max="100" value="50" oninput="scOut.value=this.value"></label>
+        <label class="f">Fonte do dado<input name="fonte_dado" placeholder="Ex.: SSP-PE 2026, visita em campo"></label>
+        <button class="p">Salvar score</button>
+      </form>
+    </section>
+
+    <section data-t="apoio" hidden>
+      <h2>Cadastrar ponto de apoio</h2><p class="hint">Clique no mapa para marcar o local.</p>
+      <form id="fApoio">
+        <label class="f">Nome<input name="nome" required></label>
+        <label class="f">Tipo<select name="tipo"><option value="farmacia_24h">Farmácia 24h</option><option value="portaria">Portaria com vigilância</option><option value="estacao">Estação BRT/Metrô</option><option value="posto_policial">Posto policial</option></select></label>
+        <div style="display:flex;gap:8px"><label class="f">Abre<input type="time" name="horario_abertura" value="00:00"></label><label class="f">Fecha<input type="time" name="horario_fechamento" value="23:59"></label></div>
+        <div class="pos" id="apPos">Local não marcado</div><button class="p">Salvar ponto</button>
+      </form><ul id="listApoio"></ul>
+    </section>
+
+    <section data-t="emergencia" hidden>
+      <h2>Emergência</h2><p class="hint">Clique no mapa para simular sua posição. Sem clique, usa o centro do mapa.</p>
+      <button class="s" id="btnAbrigo" style="width:100%;margin-bottom:12px">Abrigo aberto mais próximo</button>
+      <button id="panico">Segure para acionar o pânico</button>
+      <div class="pos" id="panStatus" style="margin-top:8px"></div>
+      <button class="s" id="btnParar" hidden style="margin-top:8px">Encerrar pânico</button>
+      <h2 style="margin-top:22px">Contatos de confiança</h2>
+      <form id="fCont">
+        <label class="f">Nome<input name="nome" required></label>
+        <label class="f">Telefone<input name="telefone" required></label>
+        <label class="f">Prioridade<select name="prioridade"><option>1</option><option>2</option><option>3</option></select></label>
+        <button class="p">Salvar contato</button>
+      </form><ul id="listCont"></ul>
+    </section>
+  </main>
+</aside>
+<div id="map"></div><div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api=async(u,o={})=>{const r=await fetch('/api'+u,{method:o.method||'GET',headers:{'Content-Type':'application/json'},body:o.body&&JSON.stringify(o.body)});
+  const j=await r.json();if(!r.ok)throw new Error(j.erro||'Erro');return j};
+const toast=(m,e)=>{const t=$('#toast');t.textContent=m;t.className=e?'err show':'show';setTimeout(()=>t.className='',3500)};
+const form=(id,fn)=>$(id).onsubmit=async e=>{e.preventDefault();try{await fn(Object.fromEntries(new FormData(e.target)),e.target)}catch(x){toast(x.message,1)}};
+const fmt=p=>p[0].toFixed(5)+', '+p[1].toFixed(5);
+const cor=s=>s==null?'#8fa1b3':s<35?'#4cc38a':s<65?'#f2b84b':'#e5484d';
+const now=new Date();$('#hora').value=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+
+const map=L.map('map').setView([-8.0600,-34.8750],14);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO',maxZoom:19}).addTo(map);
+const G={seg:L.layerGroup().addTo(map),apoio:L.layerGroup().addTo(map),alerta:L.layerGroup().addTo(map),rota:L.layerGroup().addTo(map),tmp:L.layerGroup().addTo(map)};
+let mode='rota',pts=[],od=[],me=null,pid=null,tim=null;
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  mode=b.dataset.t;pts=[];G.tmp.clearLayers();$('#segPts').textContent='0 pontos';
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('section').forEach(s=>s.hidden=s.dataset.t!==mode);});
+
+const dot=(p,c='#f2b84b',r=6)=>L.circleMarker(p,{radius:r,color:c,fillOpacity:.9}).addTo(G.tmp);
+map.on('click',e=>{const p=[e.latlng.lat,e.latlng.lng];G.tmp.clearLayers();
+  if(mode==='segmentos'){pts.push(p);L.polyline(pts,{color:'#f2b84b',dashArray:'4 6'}).addTo(G.tmp);pts.forEach(q=>dot(q,'#f2b84b',4));$('#segPts').textContent=pts.length+' pontos'}
+  else if(mode==='rota'){od=od.length>=2?[p]:[...od,p];od.forEach((q,i)=>dot(q).bindTooltip(i?'Destino':'Origem',{permanent:true}))}
+  else if(mode==='reportar'){pts=[p];$('#repPos').textContent=fmt(p);dot(p)}
+  else if(mode==='apoio'){pts=[p];$('#apPos').textContent=fmt(p);dot(p)}
+  else if(mode==='emergencia'){me=p;dot(p,'#e5484d')}});
+
+async function load(){
+  const [seg,ap,al,co]=await Promise.all([api('/segmentos?hora='+$('#hora').value),api('/apoio'),api('/alertas'),api('/contatos')]);
+  G.seg.clearLayers();G.apoio.clearLayers();G.alerta.clearLayers();
+  seg.forEach(s=>L.polyline(s.coordenadas_geojson.coordinates.map(c=>[c[1],c[0]]),{color:cor(s.score_risco),weight:6,opacity:.85})
+    .bindPopup(`<b>${esc(s.nome_via)}</b><br>${esc(s.bairro)}<br>Risco agora: ${s.score_risco??'sem dado'}<br>${s.tem_iluminacao?'Iluminada':'Sem iluminação'}`).addTo(G.seg));
+  ap.forEach(a=>L.circleMarker([a.latitude,a.longitude],{radius:7,color:'#4cc38a',fillOpacity:.8}).bindPopup(`<b>${esc(a.nome)}</b><br>${esc(a.tipo)}`).addTo(G.apoio));
+  al.forEach(a=>L.circleMarker([a.latitude,a.longitude],{radius:8,color:'#e5484d',fillOpacity:.5}).bindPopup(
+    `<b>${esc(a.tipo.replace(/_/g,' '))}</b><br>${a.confirmacoes} confirmação(ões)<br><button class="s" onclick="conf(${a.id})">Confirmar</button>`).addTo(G.alerta));
+  $('#selSeg').innerHTML=seg.map(s=>`<option value="${s.id}">${esc(s.nome_via)} (${esc(s.bairro)})</option>`).join('');
+  const lista=(a,rows,url,fn)=>$(a).innerHTML=rows.map(x=>`<li><span>${fn(x)}</span><button data-del="${url}/${x.id}">Excluir</button></li>`).join('')||'<li class="empty">Nada cadastrado ainda.</li>';
+  lista('#listSeg',seg,'segmentos',s=>`${esc(s.nome_via)}<small>${esc(s.bairro)}, ${s.tem_iluminacao?'iluminada':'sem luz'}</small>`);
+  lista('#listApoio',ap,'apoio',a=>`${esc(a.nome)}<small>${esc(a.tipo)}, ${a.horario_abertura.slice(0,5)}–${a.horario_fechamento.slice(0,5)}</small>`);
+  lista('#listCont',co,'contatos',c=>`${esc(c.nome)}<small>${esc(c.telefone)}, prioridade ${c.prioridade}</small>`);
+}
+document.addEventListener('click',async e=>{const d=e.target.dataset.del;if(d){try{await api('/'+d,{method:'DELETE'});load()}catch(x){toast(x.message,1)}}});
+$('#hora').onchange=()=>load().catch(x=>toast(x.message,1));
+window.conf=async id=>{try{await api(`/alertas/${id}/confirmar`,{method:'POST'});toast('Reporte confirmado');load()}catch(x){toast(x.message,1)}};
+
+form('#fSeg',async(f,el)=>{if(pts.length<2)throw new Error('Clique ao menos 2 pontos no mapa');
+  await api('/segmentos',{method:'POST',body:{nome_via:f.nome_via,bairro:f.bairro,tem_iluminacao:f.tem_iluminacao?1:0,coordenadas_geojson:{type:'LineString',coordinates:pts.map(p=>[p[1],p[0]])}}});
+  pts=[];G.tmp.clearLayers();$('#segPts').textContent='0 pontos';el.reset();toast('Via salva');load()});
+$('#segClr').onclick=()=>{pts=[];G.tmp.clearLayers();$('#segPts').textContent='0 pontos'};
+form('#fRisco',async f=>{await api('/risco',{method:'POST',body:{...f,segmento_id:+f.segmento_id,score_risco:+f.score_risco}});toast('Score salvo');load()});
+form('#fApoio',async(f,el)=>{if(!pts.length)throw new Error('Clique no mapa para marcar o local');
+  await api('/apoio',{method:'POST',body:{...f,latitude:pts[0][0],longitude:pts[0][1],horario_abertura:f.horario_abertura+':00',horario_fechamento:f.horario_fechamento+':59'}});
+  pts=[];G.tmp.clearLayers();$('#apPos').textContent='Local não marcado';toast('Ponto salvo');load()});
+form('#fRep',async f=>{if(!pts.length)throw new Error('Clique no mapa para marcar o local');
+  await api('/alertas',{method:'POST',body:{tipo:f.tipo,latitude:pts[0][0],longitude:pts[0][1]}});
+  pts=[];G.tmp.clearLayers();$('#repPos').textContent='Local não marcado';toast('Reporte enviado');load()});
+form('#fCont',async(f,el)=>{await api('/contatos',{method:'POST',body:{...f,usuario_id:1,prioridade:+f.prioridade}});el.reset();toast('Contato salvo');load()});
+
+$('#btnRota').onclick=async()=>{try{
+  if(od.length<2)throw new Error('Marque origem e destino no mapa');
+  const [o,d]=od,u=`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${o[1]},${o[0]};${d[1]},${d[0]}?alternatives=true&overview=full&geometries=geojson`;
+  const j=await (await fetch(u)).json();if(!j.routes?.length)throw new Error('Sem rota entre esses pontos');
+  const rotas=j.routes.map(r=>({coordinates:r.geometry.coordinates,duracao:r.duration,distancia:r.distance}));
+  const {resultados,faixa}=await api('/rota/score',{method:'POST',body:{rotas,hora:$('#hora').value}});
+  const ix=resultados.map((_,i)=>i),rap=ix.reduce((a,b)=>resultados[b].duracao<resultados[a].duracao?b:a),seg=ix.reduce((a,b)=>resultados[b].score<resultados[a].score?b:a);
+  G.rota.clearLayers();
+  const draw=(i,c,dash)=>L.polyline(rotas[i].coordinates.map(c=>[c[1],c[0]]),{color:c,weight:5,dashArray:dash}).addTo(G.rota);
+  if(rap!==seg)draw(rap,'#8fa1b3','8 8');draw(seg,'#f2b84b');
+  resultados[seg].criticos.forEach(c=>L.circleMarker([c.lat,c.lng],{radius:4,color:'#e5484d'}).addTo(G.rota));
+  map.fitBounds(L.polyline(rotas[seg].coordinates.map(c=>[c[1],c[0]])).getBounds(),{padding:[40,40]});
+  const row=(t,r)=>`<div class="card"><b>${t}</b><br>${Math.round(r.duracao/60)} min, ${Math.round(r.distancia)} m<br>Risco médio ${r.score}/100, iluminação ${r.iluminacao_pct==null?'sem dado':r.iluminacao_pct+'%'}</div>`;
+  $('#rotaOut').innerHTML=`<p class="hint" style="margin-top:12px">Faixa: ${faixa}</p>`+row('Rota segura',resultados[seg])+(rap!==seg?row('Rota rápida',resultados[rap])+`<p class="hint">A rota segura leva ${Math.round((resultados[seg].duracao-resultados[rap].duracao)/60)} min a mais.</p>`:'<p class="hint">O serviço de rotas devolveu só um caminho; a segura e a rápida coincidem.</p>');
+}catch(x){toast(x.message,1)}};
+
+const pos=()=>me||[map.getCenter().lat,map.getCenter().lng];
+$('#btnAbrigo').onclick=async()=>{try{const p=pos(),a=await api(`/apoio/proximo?lat=${p[0]}&lng=${p[1]}&hora=${$('#hora').value}`);
+  G.rota.clearLayers();L.polyline([p,[a.latitude,a.longitude]],{color:'#4cc38a',dashArray:'6 6'}).addTo(G.rota);
+  toast(`${a.nome}, a ${a.distancia_m} m`)}catch(x){toast(x.message,1)}};
+const pb=$('#panico');let hold;
+pb.onpointerdown=()=>{pb.classList.add('hold');hold=setTimeout(disparar,1200)};
+['pointerup','pointerleave','pointercancel'].forEach(ev=>pb.addEventListener(ev,()=>{clearTimeout(hold);pb.classList.remove('hold')}));
+async function disparar(){try{const p=pos(),r=await api('/panico',{method:'POST',body:{usuario_id:1,latitude:p[0],longitude:p[1]}});pid=r.id;
+  $('#panStatus').textContent='Pânico ativo: posição enviada a cada 5 s';$('#btnParar').hidden=false;
+  tim=setInterval(()=>{const q=pos();api('/panico/'+pid,{method:'PUT',body:{latitude:q[0],longitude:q[1]}}).catch(()=>{})},5000)}catch(x){toast(x.message,1)}}
+$('#btnParar').onclick=async()=>{clearInterval(tim);await api('/panico/'+pid,{method:'PUT',body:{status:'encerrado'}});
+  $('#panStatus').textContent='Pânico encerrado';$('#btnParar').hidden=true};
+load().catch(x=>toast(x.message,1));
+</script></body></html>
